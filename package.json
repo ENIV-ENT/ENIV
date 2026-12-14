@@ -18,29 +18,29 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
+    "@anthropic-ai/sdk": "^1.20.0",
     "@getbrevo/brevo": "^6.2.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "bcryptjs": "^3.0.3",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.5",
+    "express-rate-limit": "^8.7.6",
     "groq-sdk": "^1.6.0",
     "jsonwebtoken": "^9.0.2",
     "libreoffice-convert": "^1.9.1",
     "markdown-it": "^15.0.3",
     "multer": "^2.5.0",
-    "mysql2": "^3.24.6",
+    "mysql2": "^3.26.6",
     "node-cron": "^4.2.1",
     "pdf-parse": "^2.4.5",
     "web-push": "^4.0.0",
-    "ws": "^8.23.0",
+    "ws": "^8.23.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "eslint": "^10.15.0",
-    "globals": "^17.14.0",
-    "nodemon": "^3.0.2"
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "nodemon": "^3.1.14"
   }
 }
