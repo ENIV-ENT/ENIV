@@ -82,4 +82,4 @@ const requireStudent = authChecker((user) => user.role === "eleve", "Accès refu
 const requireSuperAdmin = authChecker((user) => user.role === "superadmin", "Accès refusé - SuperAdmin requis");
 const requireAdminOrSuperAdmin = authChecker((user) => user.role === "admin" || user.role === "superadmin", "Accès refusé");
 
-module.exports = {verifyToken, requireAuth, requireAdmin, requireStudent, requireSuperAdmin, requireAdminOrSuperAdmin};
+module.exports = {verifyToken, requireAuth, requireAdmin, requireStudent, requireSuperAdmin, requireAdminOrSuperAdmin};
