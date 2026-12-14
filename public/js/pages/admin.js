@@ -6,7 +6,17 @@ let currentUserId = null;
 let students = [];
 let subjects = [];
 let invitations = [];
-let logs = [];
+const LOGS_PAGE_SIZE = 50;
+
+const logsState = {
+  items: [],
+  total: 0,
+  loading: false,
+  hasMore: true,
+  q: '',
+  actions: new Set(),
+  userIds: new Set()
+};
 let joinRequests = [];
 
 async function init() {
@@ -79,6 +89,8 @@ function setupEventListeners() {
       await showAlert('Lien copié !', 'Succès');
     }
   });
+
+  setupLogsToolbar();
 
   document.getElementById('rename-class-form').addEventListener('submit', handleRenameClass);
   document.getElementById('timetable-form').addEventListener('submit', handleSaveTimetableLink);
@@ -488,12 +500,174 @@ const LOG_FIELD_LABELS = Object.fromEntries(LOG_FIELDS.map(({ field, label }) =>
 
 const LOG_EMPTY_VALUE = '<em class="log-empty">vide</em>';
 
-async function loadLogs() {
-  const data = await apiCall('/api/admin/logs/devoirs');
-  if (!data.error) {
-    logs = data;
-    renderLogs();
+/**
+ * Loads one page of the history. With `reset`, the list and the pagination
+ * state are cleared first (new search or new filters); otherwise the next
+ * page is appended, which is what the sentinel at the bottom of the list asks for.
+ */
+async function loadLogs(reset = true) {
+  if (logsState.loading) return;
+  if (reset) {
+    logsState.items = [];
+    logsState.total = 0;
+    logsState.hasMore = true;
   }
+  if (!logsState.hasMore) return;
+
+  logsState.loading = true;
+  updateLogsSentinel();
+
+  const params = new URLSearchParams({
+    limit: String(LOGS_PAGE_SIZE),
+    offset: String(logsState.items.length)
+  });
+  if (logsState.q) params.set('q', logsState.q);
+  if (logsState.actions.size > 0) params.set('actions', [...logsState.actions].join(','));
+  if (logsState.userIds.size > 0) params.set('userIds', [...logsState.userIds].join(','));
+
+  const data = await apiCall(`/api/admin/logs/devoirs?${params.toString()}`);
+  logsState.loading = false;
+
+  if (data.error) {
+    updateLogsSentinel();
+    return;
+  }
+
+  logsState.items.push(...data.logs);
+  logsState.total = data.total;
+  logsState.hasMore = logsState.items.length < data.total;
+
+  if (reset) {
+    renderLogs();
+    renderLogUserFilter(data.authors);
+  } else {
+    appendLogs(data.logs);
+  }
+  updateLogsSentinel();
+}
+
+/** Appends a page of logs at the bottom of the list. */
+function appendLogs(newLogs) {
+  const list = document.getElementById('logs-list');
+  if (newLogs.length === 0) return;
+  if (list.querySelector('.empty-state')) list.innerHTML = '';
+  list.insertAdjacentHTML('beforeend', newLogs.map(renderLogItem).join(''));
+}
+
+/** Shows or hides the loading indicator at the bottom of the list. */
+function updateLogsSentinel() {
+  const sentinel = document.getElementById('logs-sentinel');
+  sentinel.hidden = !(logsState.loading && logsState.hasMore);
+}
+
+/** Reloads the whole list from the first page with the current filters. */
+function reloadLogs() {
+  loadLogs(true);
+}
+
+/** Builds one checkbox row of a filter group. */
+function renderLogFilterOption(container, { value, label, checked, onChange }) {
+  const id = `${container.id}-opt-${value}`;
+  const wrapper = document.createElement('label');
+  wrapper.className = 'logs-filter-option';
+  wrapper.innerHTML = `<input type="checkbox" id="${escapeHtml(id)}" ${checked ? 'checked' : ''}> <span>${escapeHtml(label)}</span>`;
+  wrapper.querySelector('input').addEventListener('change', (e) => onChange(e.target.checked, value));
+  container.appendChild(wrapper);
+}
+
+/** Fills the action filter from the known action codes. */
+function renderLogActionFilter() {
+  const container = document.getElementById('logs-action-options');
+  container.innerHTML = '';
+  Object.entries(LOG_ACTIONS).forEach(([action, config]) => {
+    renderLogFilterOption(container, {
+      value: action,
+      label: config.badge,
+      checked: logsState.actions.has(action),
+      onChange: (checked, value) => {
+        if (checked) logsState.actions.add(value);
+        else logsState.actions.delete(value);
+        reloadLogs();
+      }
+    });
+  });
+}
+
+/** Fills the user filter from the distinct authors returned by the API. */
+function renderLogUserFilter(authors) {
+  const container = document.getElementById('logs-user-options');
+  container.innerHTML = '';
+  (authors || []).forEach((author) => {
+    const fullName = [author.user_prenom, author.user_nom].filter(Boolean).join(' ');
+    const label = fullName ? `${fullName} (${author.username || '?'})` : (author.username || `Utilisateur n° ${author.user_id}`);
+    renderLogFilterOption(container, {
+      value: author.user_id,
+      label,
+      checked: logsState.userIds.has(String(author.user_id)),
+      onChange: (checked, value) => {
+        if (checked) logsState.userIds.add(String(value));
+        else logsState.userIds.delete(String(value));
+        reloadLogs();
+      }
+    });
+  });
+}
+
+/**
+ * Keeps a filter menu inside the viewport: when it would overflow the right
+ * edge of the window, it is aligned on the right of its button instead.
+ */
+function clampLogFilterMenu(details) {
+  const options = details.querySelector('.logs-filter-options');
+  options.style.left = '';
+  options.style.right = '';
+  const margin = 8;
+  if (details.getBoundingClientRect().left + options.offsetWidth > window.innerWidth - margin) {
+    options.style.left = 'auto';
+    options.style.right = '0';
+  }
+}
+
+/** Wires the search box (debounced), the filter menus and the infinite scroll sentinel. */
+function setupLogsToolbar() {
+  renderLogActionFilter();
+
+  const filters = document.querySelectorAll('.logs-filter');
+  filters.forEach((filter) => {
+    filter.addEventListener('toggle', () => {
+      if (!filter.open) return;
+      filters.forEach((other) => {
+        if (other !== filter) other.open = false;
+      });
+      clampLogFilterMenu(filter);
+    });
+  });
+  window.addEventListener('resize', () => {
+    filters.forEach((filter) => {
+      if (filter.open) clampLogFilterMenu(filter);
+    });
+  });
+
+  document.addEventListener('click', (e) => {
+    filters.forEach((filter) => {
+      if (filter.open && !filter.contains(e.target)) filter.open = false;
+    });
+  });
+
+  let searchTimer = null;
+  document.getElementById('logs-search').addEventListener('input', (e) => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      logsState.q = e.target.value.trim();
+      reloadLogs();
+    }, 300);
+  });
+
+  const sentinel = document.getElementById('logs-sentinel');
+  const observer = new IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting)) loadLogs(false);
+  });
+  observer.observe(sentinel);
 }
 
 function formatLogDateTime(value) {
@@ -748,12 +922,12 @@ function renderLogItem(log) {
 function renderLogs() {
   const list = document.getElementById('logs-list');
 
-  if (logs.length === 0) {
+  if (logsState.items.length === 0) {
     list.innerHTML = '<p class="empty-state">Aucun log.</p>';
     return;
   }
 
-  list.innerHTML = logs.map(renderLogItem).join('');
+  list.innerHTML = logsState.items.map(renderLogItem).join('');
 }
 
 
