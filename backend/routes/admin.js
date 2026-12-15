@@ -456,13 +456,83 @@ router.get('/settings/discord-webhook', requireAdmin, async (req, res) => {
   }
 });
 
-/** Assignment history of the class (admin only), 100 latest entries. */
+/** Action values accepted by the devoir_logs.action ENUM. */
+const LOG_ACTIONS = ['create', 'update', 'delete', 'upload_pdf', 'delete_pdf', 'delete_commentaire'];
+
+const LOGS_DEFAULT_LIMIT = 50;
+const LOGS_MAX_LIMIT = 200;
+
+/** Integer query param, clamped to a maximum; null when absent or invalid. */
+function intParam(value, { min = 0, max } = {}) {
+  if (value === undefined || value === null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min) return null;
+  return max === undefined ? n : Math.min(n, max);
+}
+
+/** Escapes the LIKE wildcards of a user-provided search string with `!`. */
+function escapeLike(value) {
+  return String(value).replace(/[!%_]/g, (c) => `!${c}`);
+}
+
+/**
+ * Assignment history of the class (admin only), one page at a time.
+ *
+ * Query params: `offset`, `limit` (pagination), `q` (text search on the
+ * assignment title, the log details and the author), `actions` and `userIds`
+ * (comma-separated multi-value filters; invalid values are ignored). Responds
+ * `{ logs, total, authors }`: the page of logs, the total matching the filters,
+ * and the distinct authors of the class history to feed the user filter.
+ */
 router.get('/logs/devoirs', requireAdmin, async (req, res) => {
   try {
     const classId = req.user.classe_id;
     if (!classId) {
-      return res.json([]);
+      return res.json({ logs: [], total: 0, authors: [] });
     }
+
+    const offset = intParam(req.query.offset) ?? 0;
+    const limit = intParam(req.query.limit, { min: 1, max: LOGS_MAX_LIMIT }) ?? LOGS_DEFAULT_LIMIT;
+
+    const where = ['l.classe_id = ?'];
+    const params = [classId];
+
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (q) {
+      const like = `%${escapeLike(q)}%`;
+      where.push("(d.titre LIKE ? ESCAPE '!' OR l.details LIKE ? ESCAPE '!' OR l.username LIKE ? ESCAPE '!' OR u.nom LIKE ? ESCAPE '!' OR u.prenom LIKE ? ESCAPE '!')");
+      params.push(like, like, like, like, like);
+    }
+
+    const actions = String(req.query.actions || '')
+      .split(',')
+      .map((a) => a.trim())
+      .filter((a) => LOG_ACTIONS.includes(a));
+    if (actions.length > 0) {
+      where.push(`l.action IN (${actions.map(() => '?').join(', ')})`);
+      params.push(...actions);
+    }
+
+    const userIds = String(req.query.userIds || '')
+      .split(',')
+      .map((u) => Number(u))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    if (userIds.length > 0) {
+      where.push(`l.user_id IN (${userIds.map(() => '?').join(', ')})`);
+      params.push(...userIds);
+    }
+
+    const whereSql = where.join(' AND ');
+
+    const baseFrom = `FROM devoir_logs l
+      LEFT JOIN devoirs d ON l.devoir_id = d.id
+      LEFT JOIN matieres m ON d.matiere_id = m.id
+      LEFT JOIN users u ON l.user_id = u.id`;
+
+    const [{ total }] = await db.all(
+      `SELECT COUNT(*) AS total ${baseFrom} WHERE ${whereSql}`,
+      params
+    );
 
     const logs = await db.all(
       `SELECT
@@ -473,17 +543,23 @@ router.get('/logs/devoirs', requireAdmin, async (req, res) => {
         u.nom as user_nom,
         u.prenom as user_prenom,
         u.role as user_role
-      FROM devoir_logs l
-      LEFT JOIN devoirs d ON l.devoir_id = d.id
-      LEFT JOIN matieres m ON d.matiere_id = m.id
-      LEFT JOIN users u ON l.user_id = u.id
-      WHERE l.classe_id = ?
+      ${baseFrom}
+      WHERE ${whereSql}
       ORDER BY l.created_at DESC, l.id DESC
-      LIMIT 100`,
+      LIMIT ? OFFSET ?`,
+      [...params, limit, offset]
+    );
+
+    const authors = await db.all(
+      `SELECT DISTINCT l.user_id, l.username, u.nom as user_nom, u.prenom as user_prenom
+       FROM devoir_logs l
+       LEFT JOIN users u ON l.user_id = u.id
+       WHERE l.classe_id = ?
+       ORDER BY u.nom, u.prenom, l.username`,
       [classId]
     );
 
-    res.json(logs);
+    res.json({ logs, total, authors });
   } catch (error) {
     console.error('Error retrieving logs:', error);
     res.status(500).json({ error: 'Erreur lors de la récupération des logs' });

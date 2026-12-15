@@ -147,7 +147,19 @@
       <div class="section-header">
         <h3>Historique des activités</h3>
       </div>
+      <div class="logs-toolbar">
+        <input type="search" id="logs-search" placeholder="Rechercher dans l'historique…" aria-label="Rechercher dans l'historique">
+        <details class="logs-filter" id="logs-action-filter">
+          <summary>Type d'action</summary>
+          <div class="logs-filter-options" id="logs-action-options"></div>
+        </details>
+        <details class="logs-filter" id="logs-user-filter">
+          <summary>Utilisateur</summary>
+          <div class="logs-filter-options" id="logs-user-options"></div>
+        </details>
+      </div>
       <div id="logs-list" class="list"></div>
+      <p id="logs-sentinel" class="logs-sentinel" hidden>Chargement…</p>
     </div>
 
     <div id="tab-settings" class="tab-content">
